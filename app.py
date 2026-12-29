@@ -77,12 +77,12 @@ def place_class(place):
 
 @app.template_filter("season_label")
 def season_label(meet_date):
-    """'2023-10-27' -> '2023-24' - which July-June season a meet date falls
-    in. Used on meet tables so a level that spans two seasons (not unusual -
-    a gymnast can compete a level into the fall of the next one) still
-    reads clearly on the full-history-by-level view."""
+    """'2023-10-27' -> '2023-24' - which September-August season a meet
+    date falls in. Used on meet tables so a level that spans two seasons
+    (not unusual - a gymnast can compete a level into the fall of the next
+    one) still reads clearly on the full-history-by-level view."""
     d = date.fromisoformat(meet_date)
-    start_year = d.year if d.month >= 7 else d.year - 1
+    start_year = d.year if d.month >= 9 else d.year - 1
     return f"{start_year}-{str(start_year + 1)[2:]}"
 
 
@@ -115,11 +115,18 @@ def meets_for(db, gymnast_id):
 
 
 def season_bounds(today=None):
-    """The gym season runs July 1 - June 30, not the calendar year."""
+    """The gym season runs September 1 - August 31, not the calendar year."""
     today = today or date.today()
-    if today.month >= 7:
-        return date(today.year, 7, 1), date(today.year + 1, 6, 30)
-    return date(today.year - 1, 7, 1), date(today.year, 6, 30)
+    if today.month >= 9:
+        return date(today.year, 9, 1), date(today.year + 1, 8, 31)
+    return date(today.year - 1, 9, 1), date(today.year, 8, 31)
+
+
+def last_season_bounds(today=None):
+    """The season right before whatever season_bounds currently returns -
+    always a full year back, regardless of whether today falls in one."""
+    start, end = season_bounds(today)
+    return date(start.year - 1, start.month, start.day), date(end.year - 1, end.month, end.day)
 
 
 def current_season_meets(meets):
@@ -127,21 +134,9 @@ def current_season_meets(meets):
     return [m for m in meets if start <= date.fromisoformat(m["meet_date"]) <= end]
 
 
-def display_season_meets(meets):
-    """The current season's meets if there are any yet; otherwise the most
-    recently *completed* season's meets, so the dashboard shows the last
-    real stretch of results instead of going blank the moment a season
-    rolls over with nothing logged yet (true for the whole team right now -
-    the 2026-27 season started July 1 with zero meets so far). Returns
-    (meets, is_current_season)."""
-    season_meets = current_season_meets(meets)
-    if season_meets:
-        return season_meets, True
-    if not meets:
-        return [], True
-    last_date = date.fromisoformat(meets[-1]["meet_date"])
-    start, end = season_bounds(last_date)
-    return [m for m in meets if start <= date.fromisoformat(m["meet_date"]) <= end], False
+def last_season_meets(meets):
+    start, end = last_season_bounds()
+    return [m for m in meets if start <= date.fromisoformat(m["meet_date"]) <= end]
 
 
 def clean_event_score(value):
@@ -194,20 +189,18 @@ def event_trend_chart(meets_list):
 
 def team_roster_rows(db):
     """One row per active gymnast: her current level, latest meet, and her
-    season stats (current season, or the last completed one if the new
-    season hasn't started producing results yet), grouped by level in
-    coaching order."""
+    current-season stats, grouped by level in coaching order."""
     rows = []
     for gymnast in active_gymnasts(db):
         meets = meets_for(db, gymnast["id"])
-        season_meets, _ = display_season_meets(meets)
-        stats = summary_stats(season_meets)
+        stats = summary_stats(current_season_meets(meets))
         level = effective_level(gymnast) or "?"
         # Level Best pools every meet ever recorded at this level (any
-        # season), unlike Season Best AA which only looks at the current
-        # (or last completed) season - a gymnast's career-best at her
-        # level vs. how she's doing lately.
+        # season) - her career-best at this level vs. how she's doing this
+        # season. Last Season Best is the same idea but scoped to last
+        # season (any level) instead of to her current level.
         level_stats = summary_stats([m for m in meets if m["level"] == level])
+        last_season_stats = summary_stats(last_season_meets(meets))
         rows.append(
             {
                 "id": gymnast["id"],
@@ -220,6 +213,10 @@ def team_roster_rows(db):
                 "level_best": {
                     **{event: level_stats[f"best_{event}"] for event in EVENTS},
                     "aa": level_stats["best_aa"],
+                },
+                "last_season_best": {
+                    **{event: last_season_stats[f"best_{event}"] for event in EVENTS},
+                    "aa": last_season_stats["best_aa"],
                 },
             }
         )
@@ -293,8 +290,13 @@ def athlete(gymnast_id):
         abort(404)
 
     meets = meets_for(db, gymnast_id)
-    season_meets, is_current_season = display_season_meets(meets)
+    season_meets = current_season_meets(meets)
     stats = summary_stats(season_meets)
+    # Her actual most recent meet, period - not season-scoped like `stats`,
+    # since a new season can (and right now, for the whole team, does)
+    # start with nothing logged yet, and the "Latest Meet" card should
+    # still show her real latest result rather than going empty.
+    latest = meets[-1] if meets else None
     db.close()
 
     # Full history, filterable by level (cumulative across every season at
@@ -308,16 +310,26 @@ def athlete(gymnast_id):
     level_meets = [m for m in meets if m["level"] == selected_level] if selected_level else []
     level_stats = summary_stats(level_meets)
 
+    # The top trend charts' "All Time" view - unlike the Full History by
+    # Level section below, this always tracks her current effective level
+    # (not whatever level that section's own filter buttons happen to be
+    # on), for a gymnast repeating a level across seasons who wants one
+    # continuous trend line instead of just this season's in-progress one.
+    current_level = effective_level(gymnast) or default_level
+    current_level_meets = [m for m in meets if m["level"] == current_level] if current_level else []
+
     return render_template(
         "athlete.html",
         gymnast=gymnast,
         stats=stats,
-        latest=stats["latest"],
+        latest=latest,
         recent_meets=list(reversed(season_meets[-8:])),
         aa_chart=aa_trend_chart(season_meets) if season_meets else None,
         event_chart=event_trend_chart(season_meets) if season_meets else None,
         has_any_meets=bool(meets),
-        is_current_season=is_current_season,
+        current_level=current_level,
+        alltime_aa_chart=aa_trend_chart(current_level_meets) if current_level_meets else None,
+        alltime_event_chart=event_trend_chart(current_level_meets) if current_level_meets else None,
         levels=levels,
         selected_level=selected_level,
         level_stats=level_stats,

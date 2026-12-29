@@ -22,27 +22,21 @@
   <div class="empty-state">No meet results yet for this gymnast. She'll show up here once mymeetscores has a score on record.</div>
 {% else %}
 
-{% if not is_current_season %}
-<div class="empty-state" style="text-align:left;">
-  No meets yet this season (it runs July 1 &ndash; June 30) &mdash; showing her most recently completed season instead.
-</div>
-{% endif %}
-
 <div class="stat-grid">
   <div class="stat-tile">
     <p class="label">Latest AA</p>
     <p class="value accent-pink">{{ '%.3f'|format(latest.aa) if latest.aa is not none else '—' }}</p>
   </div>
   <div class="stat-tile">
-    <p class="label">{{ 'Season' if is_current_season else 'Last Season' }} Best AA</p>
+    <p class="label">Season Best AA</p>
     <p class="value">{{ '%.3f'|format(stats.best_aa) if stats.best_aa is not none else '—' }}</p>
   </div>
   <div class="stat-tile">
-    <p class="label">{{ 'Season' if is_current_season else 'Last Season' }} Average AA</p>
+    <p class="label">Season Average AA</p>
     <p class="value">{{ '%.3f'|format(stats.avg_aa) if stats.avg_aa is not none else '—' }}</p>
   </div>
   <div class="stat-tile">
-    <p class="label">Meets {{ 'This' if is_current_season else 'Last' }} Season</p>
+    <p class="label">Meets This Season</p>
     <p class="value accent-blue">{{ stats.meet_count }}</p>
   </div>
 </div>
@@ -74,26 +68,56 @@
   </div>
 </div>
 
-<div class="card-grid">
-  {% if aa_chart %}
-  <div class="card">
-    <h2>All-Around Trend</h2>
-    <p class="card-sub">{{ 'This' if is_current_season else 'Last' }} season, meet-by-meet</p>
-    {{ aa_chart }}
-  </div>
+<div class="view-toggle">
+  <button type="button" class="view-toggle-btn active" data-mode="season">Current Season</button>
+  <button type="button" class="view-toggle-btn" data-mode="alltime">All Time{% if current_level %} (Level {{ current_level }}){% endif %}</button>
+</div>
+
+<div class="card-grid trend-mode" data-mode="season">
+  {% if aa_chart or event_chart %}
+    {% if aa_chart %}
+    <div class="card">
+      <h2>All-Around Trend</h2>
+      <p class="card-sub">This season, meet-by-meet</p>
+      {{ aa_chart }}
+    </div>
+    {% endif %}
+    {% if event_chart %}
+    <div class="card event-trend">
+      <h2>Event Scores Trend</h2>
+      <p class="card-sub">Vault, Bars, Beam, Floor &mdash; click the legend to spotlight one</p>
+      {{ event_chart }}
+    </div>
+    {% endif %}
+  {% else %}
+    <div class="empty-state">No meets logged yet this season.</div>
   {% endif %}
-  {% if event_chart %}
-  <div class="card event-trend">
-    <h2>Event Scores Trend</h2>
-    <p class="card-sub">Vault, Bars, Beam, Floor &mdash; click the legend to spotlight one</p>
-    {{ event_chart }}
-  </div>
+</div>
+
+<div class="card-grid trend-mode" data-mode="alltime" style="display:none;">
+  {% if alltime_aa_chart or alltime_event_chart %}
+    {% if alltime_aa_chart %}
+    <div class="card">
+      <h2>All-Around Trend</h2>
+      <p class="card-sub">All time at Level {{ current_level }}, meet-by-meet, across every season</p>
+      {{ alltime_aa_chart }}
+    </div>
+    {% endif %}
+    {% if alltime_event_chart %}
+    <div class="card event-trend">
+      <h2>Event Scores Trend</h2>
+      <p class="card-sub">Vault, Bars, Beam, Floor &mdash; click the legend to spotlight one</p>
+      {{ alltime_event_chart }}
+    </div>
+    {% endif %}
+  {% else %}
+    <div class="empty-state">No meets recorded yet at Level {{ current_level }}.</div>
   {% endif %}
 </div>
 
 {% if recent_meets %}
 <div class="card">
-  <h2>Meets {{ 'This' if is_current_season else 'Last' }} Season</h2>
+  <h2>Meets This Season</h2>
   <div class="table-scroll">
   <table class="data-table">
     <thead>
@@ -216,4 +240,26 @@
 {% endif %}
 
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Swaps the top trend charts between this season's data and her
+  // current level's all-time data - both already rendered server-side,
+  // just one hidden at a time.
+  (function () {
+    var toggle = document.querySelector('.view-toggle');
+    var modes = document.querySelectorAll('.trend-mode');
+    if (!toggle || !modes.length) return;
+
+    toggle.querySelectorAll('.view-toggle-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (btn.classList.contains('active')) return;
+        var mode = btn.getAttribute('data-mode');
+        toggle.querySelectorAll('.view-toggle-btn').forEach(function (b) { b.classList.toggle('active', b === btn); });
+        modes.forEach(function (m) { m.style.display = m.getAttribute('data-mode') === mode ? '' : 'none'; });
+      });
+    });
+  })();
+</script>
 {% endblock %}
