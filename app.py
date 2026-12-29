@@ -213,6 +213,7 @@ def team_roster_rows(db):
                 "id": gymnast["id"],
                 "name": gymnast["name"],
                 "level": level,
+                "sidelined": bool(gymnast["sidelined"]),
                 "latest": meets[-1] if meets else None,
                 "season_meet_count": stats["meet_count"],
                 "season_best_aa": stats["best_aa"],
@@ -227,7 +228,9 @@ def team_roster_rows(db):
     for row in rows:
         grouped.setdefault(row["level"], []).append(row)
     for level_rows in grouped.values():
-        level_rows.sort(key=lambda r: r["name"])
+        # Sidelined gymnasts sort to the bottom of their level, not mixed
+        # in with who's actually competing right now.
+        level_rows.sort(key=lambda r: (r["sidelined"], r["name"]))
 
     return sorted(grouped.items(), key=lambda kv: level_sort_key(kv[0]))
 
@@ -236,7 +239,8 @@ def manage_roster_rows(db):
     """Active gymnasts grouped by level, in the same most-advanced-first
     order as the Team Roster page, plus a separate flat list of removed
     gymnasts - kept out of the level groups so each one only shows the
-    current active roster, not who used to be there."""
+    current active roster, not who used to be there. Sidelined gymnasts
+    stay in their level group but sort to the bottom of it."""
     all_gymnasts = db.execute("SELECT * FROM gymnasts ORDER BY name").fetchall()
     grouped = {}
     removed = []
@@ -246,6 +250,8 @@ def manage_roster_rows(db):
             continue
         level = effective_level(g) or "?"
         grouped.setdefault(level, []).append(g)
+    for rows in grouped.values():
+        rows.sort(key=lambda r: (r["sidelined"], r["name"]))
     levels = sorted(grouped.items(), key=lambda kv: level_sort_key(kv[0]))
     return levels, removed
 
@@ -390,6 +396,31 @@ def deactivate_gymnast(gymnast_id):
     db.commit()
     db.close()
     return redirect(url_for("manage_roster", message="Removed from the active roster."))
+
+
+@app.route("/roster/<gymnast_id>/sideline", methods=["POST"])
+def set_sidelined(gymnast_id):
+    """Sidelined is for someone still on the team but not currently
+    competing (sitting out a meet, between levels, etc.) - unlike
+    deactivate/remove, she stays in her level group on both roster pages,
+    just sorted to the bottom and shown dimmed."""
+    error = _check_admin_secret(request.form)
+    if error:
+        return redirect(url_for("manage_roster", error=error))
+
+    sidelined = request.form.get("sidelined") == "1"
+    db = get_db()
+    gymnast = db.execute("SELECT name FROM gymnasts WHERE id = ?", (gymnast_id,)).fetchone()
+    if not gymnast:
+        db.close()
+        return redirect(url_for("manage_roster", error="No such gymnast."))
+    db.execute("UPDATE gymnasts SET sidelined = ? WHERE id = ?", (1 if sidelined else 0, gymnast_id))
+    db.commit()
+    db.close()
+
+    if sidelined:
+        return redirect(url_for("manage_roster", message=f"Sidelined {gymnast['name']}."))
+    return redirect(url_for("manage_roster", message=f"{gymnast['name']} is back in the active group."))
 
 
 @app.route("/roster/<gymnast_id>/set-level", methods=["POST"])

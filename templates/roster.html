@@ -63,8 +63,11 @@
     </thead>
     <tbody>
       {% for r in rows %}
-      <tr>
-        <td><a href="{{ url_for('athlete', gymnast_id=r.id) }}">{{ r.name }}</a></td>
+      <tr class="{{ 'row-sidelined' if r.sidelined else '' }}">
+        <td>
+          <a href="{{ url_for('athlete', gymnast_id=r.id) }}">{{ r.name }}</a>
+          {% if r.sidelined %}<span class="sidelined-tag">Sidelined</span>{% endif %}
+        </td>
         {% if r.latest %}
           <td data-meet-date="{{ r.latest.meet_date }}">{{ r.latest.meet_date }}</td>
           {% for ev in events %}

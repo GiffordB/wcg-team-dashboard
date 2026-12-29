@@ -65,6 +65,7 @@ def init_db():
             team TEXT,
             source TEXT NOT NULL DEFAULT 'manual',
             active INTEGER NOT NULL DEFAULT 1,
+            sidelined INTEGER NOT NULL DEFAULT 0,
             added_at TEXT NOT NULL
         );
 
@@ -99,12 +100,14 @@ def init_db():
         """
     )
 
-    # Migration: level_override was added after the table already existed
-    # in production - CREATE TABLE IF NOT EXISTS above is a no-op there, so
-    # add the column by hand if it's missing.
+    # Migration: level_override and sidelined were added after the table
+    # already existed in production - CREATE TABLE IF NOT EXISTS above is a
+    # no-op there, so add any missing columns by hand.
     existing_columns = {row["name"] for row in db.execute("PRAGMA table_info(gymnasts)")}
     if "level_override" not in existing_columns:
         db.execute("ALTER TABLE gymnasts ADD COLUMN level_override TEXT")
+    if "sidelined" not in existing_columns:
+        db.execute("ALTER TABLE gymnasts ADD COLUMN sidelined INTEGER NOT NULL DEFAULT 0")
 
     db.commit()
     db.close()

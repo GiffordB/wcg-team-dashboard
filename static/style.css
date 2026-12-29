@@ -425,6 +425,20 @@ table.data-table th.sortable[data-dir="desc"]::after { content: "\2193"; opacity
 }
 .view-toggle-btn.active { background: var(--pink); color: white; }
 
+tr.row-sidelined { opacity: 0.45; }
+.sidelined-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: var(--surface-2);
+  color: var(--text-faint);
+}
+
 .page-head {
   display: flex;
   justify-content: space-between;
