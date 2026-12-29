@@ -31,11 +31,15 @@ def gymnast_url(gymnast_id):
 # the lower Xcel tiers (Bronze/Silver) or compulsory JO levels 1-5.
 OPTIONAL_LEVELS = {"6", "7", "8", "9", "10", "XG", "XP", "XD"}
 
-# Rough coaching-hierarchy order for sorting/grouping a roster - most
-# advanced first: JO levels descending (10 down to 6), then the Xcel tiers
-# this gym runs alongside them, also most-advanced-first (Diamond, then
-# Platinum, then Gold).
-LEVEL_ORDER = ["10", "9", "8", "7", "6", "XD", "XP", "XG"]
+# Coaching-hierarchy order for sorting/grouping - most advanced first: JO
+# levels descending (10 down to 6), then the Xcel tiers this gym runs
+# alongside them, also most-advanced-first (Diamond, Platinum, Gold,
+# Silver, Bronze). Silver/Bronze aren't part of the current optional
+# roster (see OPTIONAL_LEVELS) but can still show up in a gymnast's older
+# meet history (see athlete.html's Full History by Level), so they're
+# listed here too rather than falling into level_sort_key's alphabetical
+# fallback for anything outside this list.
+LEVEL_ORDER = ["10", "9", "8", "7", "6", "XD", "XP", "XG", "XS", "XB"]
 
 EVENTS = ["vault", "bars", "beam", "floor"]
 EVENT_LABELS = {"vault": "Vault", "bars": "Bars", "beam": "Beam", "floor": "Floor"}

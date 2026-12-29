@@ -91,6 +91,42 @@
         setFromHash();
       });
     })();
+
+    // Styled hover bubble for every chart mark (circle or bar) that
+    // carries a data-tooltip attribute (see charts.py) - one shared
+    // tooltip element reused across every chart on the page, positioned
+    // next to the cursor and clamped so it never runs off the viewport.
+    (function () {
+      var points = document.querySelectorAll('[data-tooltip]');
+      if (!points.length) return;
+
+      var tip = document.createElement('div');
+      tip.className = 'chart-tooltip';
+      document.body.appendChild(tip);
+
+      function place(evt) {
+        var pad = 12;
+        var x = evt.clientX + pad;
+        var y = evt.clientY + pad;
+        var rect = tip.getBoundingClientRect();
+        if (x + rect.width > window.innerWidth - pad) x = evt.clientX - rect.width - pad;
+        if (y + rect.height > window.innerHeight - pad) y = evt.clientY - rect.height - pad;
+        tip.style.left = x + 'px';
+        tip.style.top = y + 'px';
+      }
+
+      points.forEach(function (point) {
+        point.addEventListener('mouseenter', function (evt) {
+          tip.textContent = point.getAttribute('data-tooltip');
+          tip.classList.add('visible');
+          place(evt);
+        });
+        point.addEventListener('mousemove', place);
+        point.addEventListener('mouseleave', function () {
+          tip.classList.remove('visible');
+        });
+      });
+    })();
   </script>
   {% block scripts %}{% endblock %}
 </body>

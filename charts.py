@@ -5,8 +5,10 @@ dashboard keeps working with zero external dependencies at runtime.
 Follows the house rules for this kind of chart: thin 2px lines, >=8px end
 markers with a surface-color ring, capped/rounded bars with a gap between
 them, a legend whenever there's more than one series, sparse direct labels
-(not a number crammed onto every point), and a native <title> tooltip on
-every mark so hovering still tells you the exact value.
+(not a number crammed onto every point), and a `data-tooltip` attribute on
+every mark - base.html's shared tooltip script turns that into a styled
+hover bubble so mousing over a point or bar still tells you the exact
+value, without relying on the browser's own plain `<title>` tooltip.
 """
 
 import html
@@ -121,10 +123,11 @@ def line_chart(categories, series, width=680, height=260, unit="", y_min=None, y
                 continue
             last_i = i
             cx, cy = x_of(i), y_of(v)
+            tooltip = f'{categories[i]} \u2014 {s["name"]}: {v:g}{unit}'
             parts.append(
                 f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="5" fill="{s["color"]}" '
-                f'stroke="{SURFACE}" stroke-width="2"{series_attr}>'
-                f'<title>{_esc(categories[i])} - {s["name"]}: {v:g}{unit}</title></circle>'
+                f'stroke="{SURFACE}" stroke-width="2" class="chart-hover" '
+                f'data-tooltip="{_esc(tooltip)}"{series_attr} />'
             )
         if label_endpoints and last_i is not None:
             cx, cy = x_of(last_i), y_of(s["values"][last_i])
@@ -216,13 +219,14 @@ def grouped_bar_chart(categories, series, width=680, height=280, unit="", y_max=
             by = y_of(v)
             bh = baseline_y - by
             r = min(4, bh) if bh > 0 else 0
+            tooltip = f'{cat} \u2014 {s["name"]}: {v:g}{unit}'
             parts.append(
                 f'<path d="M{bx:.1f},{baseline_y:.1f} L{bx:.1f},{by + r:.1f} '
                 f'Q{bx:.1f},{by:.1f} {bx + r:.1f},{by:.1f} '
                 f'L{bx + bar_w - r:.1f},{by:.1f} '
                 f'Q{bx + bar_w:.1f},{by:.1f} {bx + bar_w:.1f},{by + r:.1f} '
-                f'L{bx + bar_w:.1f},{baseline_y:.1f} Z" fill="{s["color"]}">'
-                f'<title>{_esc(cat)} - {s["name"]}: {v:g}{unit}</title></path>'
+                f'L{bx + bar_w:.1f},{baseline_y:.1f} Z" fill="{s["color"]}" '
+                f'class="chart-hover" data-tooltip="{_esc(tooltip)}" />'
             )
 
         # one centered label per group, not one per bar
