@@ -53,6 +53,13 @@ def get_db():
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys = ON")
+    # WAL mode lets page views keep reading while the scraper is mid-write -
+    # without it, the gunicorn worker running a many-gymnast scrape (now a
+    # real HTTP round-trip per gymnast, taking well over a minute) would
+    # make every other request wait on SQLite's rollback-journal write lock,
+    # on top of them already waiting for a free worker (see render.yaml's
+    # --workers).
+    db.execute("PRAGMA journal_mode = WAL")
     return db
 
 
