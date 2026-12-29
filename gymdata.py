@@ -14,12 +14,16 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("DB_PATH", BASE_DIR / "team.db"))
 
 # World Class Gymnastics and Cheerleading (Florida) on mymeetscores.com.
+# mymeetscores redesigned the site in late 2026 - the old `.pl` pages
+# (team.pl?teamid=, gymnast.pl?gymnastid=) now 302 to these `.php` ones with
+# a differently-shaped page (see scraper.py for the parsing rewrite that
+# followed).
 TEAM_ID = "164893"
-TEAM_URL = f"https://www.mymeetscores.com/team.pl?teamid={TEAM_ID}"
+TEAM_URL = f"https://mymeetscores.com/team.php?id={TEAM_ID}"
 
 
 def gymnast_url(gymnast_id):
-    return f"https://www.mymeetscores.com/gymnast.pl?gymnastid={gymnast_id}"
+    return f"https://mymeetscores.com/gymnast.php?id={gymnast_id}"
 
 
 # "Optional" here means USAG JO Levels 6-10, plus the Xcel divisions this

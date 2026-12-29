@@ -8,18 +8,17 @@ Run it by hand any time:
 
 Two things happen on every run:
   1. Roster bootstrap - fetch the team's roster page (one request) and
-     auto-add any gymnast competing at an optional level (see
-     gymdata.OPTIONAL_LEVELS) who's had a meet within the last ~15 months,
-     if she isn't already in the `gymnasts` table. This only ever ADDS -
-     it never removes or reactivates anyone, so a gymnast the coach has
-     taken off the roster (see app.py's Manage Roster page) stays off even
-     though her old meets still show up on the team page. A gymnast who's
-     joined but hasn't competed yet won't appear on the team page at all
-     (mymeetscores only lists gymnasts with at least one recorded score),
-     so she has to be added by hand on that same page.
+     auto-add any gymnast mymeetscores currently has flagged "active" for
+     this team at an optional level (see gymdata.OPTIONAL_LEVELS), if she
+     isn't already in the `gymnasts` table. This only ever ADDS - it never
+     removes or reactivates anyone, so a gymnast the coach has taken off
+     the roster (see app.py's Manage Roster page) stays off even though
+     she still shows up there. A gymnast who's joined but hasn't competed
+     yet won't appear on the team page at all (mymeetscores only lists
+     gymnasts with at least one recorded score), so she has to be added by
+     hand on that same page.
   2. Per-gymnast scrape - for every currently active gymnast, fetch her own
-     results page (same page structure the original single-gymnast version
-     of this dashboard used) and upsert her full meet history.
+     results page and upsert her full meet history.
 
 In production this runs on a schedule via the app's own `/internal/scrape`
 route (see README.md), hit by a free external scheduler at both 12:00 and
@@ -40,14 +39,13 @@ User-Agent rather than pretending to be a browser or a search engine.
 """
 
 import argparse
+import json
+import re
 import sys
 import time
-import urllib.parse
 import urllib.request
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from zoneinfo import ZoneInfo
-
-from bs4 import BeautifulSoup
 
 from gymdata import OPTIONAL_LEVELS, TEAM_URL, get_db, gymnast_url, init_db
 
@@ -62,7 +60,6 @@ SCRAPE_WINDOW_MINUTES = 20
 SCRAPE_MONTHS = {10, 11, 12, 1, 2, 3, 4, 5, 6}  # October - June
 SCRAPE_WEEKDAYS = {4, 5, 6}  # Mon=0 ... Fri=4, Sat=5, Sun=6
 
-ROSTER_LOOKBACK_DAYS = 455  # ~15 months - covers a full prior season
 REQUEST_DELAY_SECONDS = 1.0
 
 
@@ -86,97 +83,65 @@ def fetch_html(url):
         return response.read().decode("utf-8", errors="replace")
 
 
-def parse_score_cell(text):
-    """'9.225 14T' -> (9.225, '14T'). Missing score -> (None, None)."""
-    text = text.strip()
-    if not text:
+def extract_js_var(html, var_name):
+    """mymeetscores (redesigned late 2026) is a client-rendered site - each
+    page embeds its data as `var NAME = {...};` or `var NAME = [...];` in a
+    <script> tag rather than server-rendering HTML tables, so parsing means
+    pulling that one assignment out and feeding it to json.loads rather
+    than walking a DOM. Matches across newlines; non-greedy up to the
+    statement-ending `;` right before a newline, since the JSON blobs
+    themselves never contain a bare `;\n`."""
+    m = re.search(r"var\s+" + re.escape(var_name) + r"\s*=\s*(\{.*?\}|\[.*?\])\s*;\s*\n", html, re.S)
+    if not m:
+        return None
+    return json.loads(m.group(1))
+
+
+def parse_event_cell(meet, event):
+    """Each event in a meetHistory entry is either absent/None (she didn't
+    compete it) or {"score": float, "place": str}."""
+    cell = meet.get(event)
+    if not cell:
         return None, None
-    parts = text.split(None, 1)
-    try:
-        score = float(parts[0])
-    except ValueError:
-        return None, None
-    place = parts[1].strip() if len(parts) > 1 else None
-    return score, place or None
+    return cell.get("score"), cell.get("place")
 
 
-def find_table_by_title(soup, title):
-    for table in soup.find_all("table"):
-        title_row = table.find("tr", class_=lambda c: c and "GymTableTitle" in c)
-        if title_row and title_row.get_text(strip=True) == title:
-            return table
-    return None
+def parse_meet_date(raw):
+    """'Mar 6, 2026' -> '2026-03-06'. The rest of the app stores and
+    compares meet dates as ISO strings (see app.py's date.fromisoformat
+    calls), unlike the old site which already rendered them that way."""
+    return datetime.strptime(raw, "%b %d, %Y").date().isoformat()
 
 
-def parse_gymnast_header(soup):
-    header_cell = soup.find("td", class_=lambda c: c and "GymHeader" in c)
-    if not header_cell:
-        return None, None
-    team_link = header_cell.find("a")
-    team = team_link.get_text(strip=True) if team_link else None
-    name = None
-    br = header_cell.find("br")
-    if br and br.previous_sibling:
-        name = str(br.previous_sibling).strip()
-    return name, team
-
-
-def parse_meets(soup, gymnast_id):
-    table = find_table_by_title(soup, "Meet Scores")
-    if not table:
-        return []
-
+def parse_meets(data, gymnast_id):
+    """`data` is the parsed `GYMNAST` JS variable from a gymnast's profile
+    page - meetHistory is her full history, newest and oldest mixed in no
+    guaranteed order. Only "completed" entries have real scores; mymeetscores
+    now also lists upcoming/scheduled meets here with nothing to show yet."""
     meets = []
-    for row in table.find_all("tr", class_=lambda c: c and "GymTableCellTextSm" in c):
-        # recursive=False guards against pages (like the team roster) where
-        # missing </tr> tags nest every later row inside the first one.
-        cells = row.find_all("td", recursive=False)
-        if len(cells) != 11:
+    for meet in data.get("meetHistory") or []:
+        if meet.get("status") != "completed":
             continue
-        (
-            date_cell,
-            meet_cell,
-            team_cell,
-            session_cell,
-            level_cell,
-            division_cell,
-            vault_cell,
-            bars_cell,
-            beam_cell,
-            floor_cell,
-            aa_cell,
-        ) = cells
+        vault, vault_place = parse_event_cell(meet, "vault")
+        bars, bars_place = parse_event_cell(meet, "bars")
+        beam, beam_place = parse_event_cell(meet, "beam")
+        floor, floor_place = parse_event_cell(meet, "floor")
+        aa, aa_place = parse_event_cell(meet, "aa")
 
-        meet_link = meet_cell.find("a")
-        meet_url = meet_link.get("href") if meet_link else None
-        meet_id = None
-        if meet_url:
-            query = urllib.parse.urlparse(meet_url).query
-            meet_id = urllib.parse.parse_qs(query).get("meetid", [None])[0]
-
-        vault, vault_place = parse_score_cell(vault_cell.get_text())
-        bars, bars_place = parse_score_cell(bars_cell.get_text())
-        beam, beam_place = parse_score_cell(beam_cell.get_text())
-        floor, floor_place = parse_score_cell(floor_cell.get_text())
-        aa, aa_place = parse_score_cell(aa_cell.get_text())
-
-        level = level_cell.get_text(strip=True)
-        if not meet_id:
-            # Fall back to a stable-ish synthetic key so re-scrapes still
-            # de-dupe even on the rare row with no meet link.
-            meet_id = f"{date_cell.get_text(strip=True)}::{meet_cell.get_text(strip=True)}::{level}"
+        meet_id = meet.get("meet_id")
+        meet_id = str(meet_id) if meet_id is not None else f"{meet.get('date')}::{meet.get('meet')}::{meet.get('level')}"
 
         meets.append(
             {
                 "gymnast_id": gymnast_id,
                 "meet_id": meet_id,
-                "meet_date": date_cell.get_text(strip=True),
-                "meet_name": meet_cell.get_text(strip=True),
-                "meet_url": meet_url,
-                "team": team_cell.get_text(strip=True),
-                "session": session_cell.get_text(strip=True),
-                "level": level,
-                "division": division_cell.get_text(strip=True),
+                "meet_date": parse_meet_date(meet["date"]),
+                "meet_name": meet.get("meet"),
+                "meet_url": f"https://mymeetscores.com/meet-results.php?id={meet['meet_id']}" if meet.get("meet_id") is not None else None,
+                "team": meet.get("team"),
+                "session": meet.get("session"),
+                "level": meet.get("level"),
+                "division": meet.get("division"),
                 "vault": vault, "vault_place": vault_place,
                 "bars": bars, "bars_place": bars_place,
                 "beam": beam, "beam_place": beam_place,
@@ -187,57 +152,24 @@ def parse_meets(soup, gymnast_id):
     return meets
 
 
-def parse_team_roster(soup):
-    """Every gymnast mymeetscores has ever recorded a score for on this
-    team, one row each: name, level, most recent meet date, and AA. This
-    intentionally doesn't try to find "the roster table" by position -
-    the page's malformed HTML (missing </tr> tags) makes later rows nest
-    inside earlier ones, so a table-index lookup is fragile. Instead it
-    scans every GymTableCellTextSm(2) row in the whole document and keeps
-    only the ones shaped like a roster row (8 direct cells, first one a
-    link to a gymnast page) - that shape doesn't occur anywhere else on
-    the page regardless of how the nesting falls."""
-    candidates = []
-    for row in soup.find_all("tr", class_=lambda c: c and "GymTableCellTextSm" in c):
-        cells = row.find_all("td", recursive=False)
-        if len(cells) != 8:
-            continue
-        name_cell = cells[0]
-        link = name_cell.find("a", recursive=False)
-        if not link or "gymnast.pl" not in (link.get("href") or ""):
-            continue
-        query = urllib.parse.urlparse(link["href"]).query
-        gymnast_id = urllib.parse.parse_qs(query).get("gymnastid", [None])[0]
-        if not gymnast_id:
-            continue
-        candidates.append(
-            {
-                "gymnast_id": gymnast_id,
-                "name": name_cell.get_text(strip=True),
-                "level": cells[1].get_text(strip=True),
-                "latest_meet_date": cells[2].get_text(strip=True),
-            }
-        )
-    return candidates
-
-
 def bootstrap_roster():
-    """Auto-add newly-appearing optional-level, recently-active gymnasts
-    from the team roster page. Never removes or reactivates anyone -
-    existing rows (active or not) are left exactly as they are."""
+    """Auto-add newly-appearing optional-level gymnasts mymeetscores
+    currently flags "active" on the team roster. Never removes or
+    reactivates anyone - existing rows (active or not) are left exactly as
+    they are."""
     html = fetch_html(TEAM_URL)
-    soup = BeautifulSoup(html, "html.parser")
-    candidates = parse_team_roster(soup)
+    team = extract_js_var(html, "TEAM")
+    candidates = team["gymnasts"] if team else []
 
-    cutoff = (date.today() - timedelta(days=ROSTER_LOOKBACK_DAYS)).isoformat()
     now = datetime.utcnow().isoformat(timespec="seconds")
 
     db = get_db()
     added = 0
     for c in candidates:
-        if c["level"] not in OPTIONAL_LEVELS or c["latest_meet_date"] < cutoff:
+        if c.get("status") != "active" or c.get("level") not in OPTIONAL_LEVELS:
             continue
-        exists = db.execute("SELECT 1 FROM gymnasts WHERE id = ?", (c["gymnast_id"],)).fetchone()
+        gymnast_id = str(c["gymnast_id"])
+        exists = db.execute("SELECT 1 FROM gymnasts WHERE id = ?", (gymnast_id,)).fetchone()
         if exists:
             continue
         db.execute(
@@ -245,7 +177,7 @@ def bootstrap_roster():
             INSERT INTO gymnasts (id, name, level, source, active, added_at)
             VALUES (?, ?, ?, 'auto', 1, ?)
             """,
-            (c["gymnast_id"], c["name"], c["level"], now),
+            (gymnast_id, c["name"], c["level"], now),
         )
         added += 1
     db.commit()
@@ -258,9 +190,10 @@ def scrape_gymnast(gymnast_id):
     of meets found (not just newly-added - re-scraping the same meets is
     normal and expected)."""
     html = fetch_html(gymnast_url(gymnast_id))
-    soup = BeautifulSoup(html, "html.parser")
-    name, team = parse_gymnast_header(soup)
-    meets = parse_meets(soup, gymnast_id)
+    data = extract_js_var(html, "GYMNAST")
+    name = data.get("name") if data else None
+    team = data.get("team") if data else None
+    meets = parse_meets(data, gymnast_id) if data else []
 
     now = datetime.utcnow().isoformat(timespec="seconds")
     db = get_db()
